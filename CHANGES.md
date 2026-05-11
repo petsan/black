@@ -28,6 +28,11 @@
   files (#5021)
 - Fix blank lines being removed between a function and a decorated class in `.pyi` stub
   files (#5092)
+- Format expressions written inside f-string replacement fields (e.g. list, set, dict,
+  and tuple literals) using Black's normal spacing and trailing-comma rules. Multi-line
+  expansion (triggered by a magic trailing comma) is only emitted when the target
+  Python supports PEP 701, i.e. `--target-version=py312` or newer
+  (`format_fstring_expressions`)
 
 ### Configuration
 

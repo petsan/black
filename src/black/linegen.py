@@ -581,7 +581,8 @@ class LineGenerator(Visitor[Line]):
         if any(child.type == STANDALONE_COMMENT for child in node.children):
             yield from self.visit_default(node)
             return
-        # currently we don't want to format and split f-strings at all.
+        if Preview.format_fstring_expressions in self.mode:
+            self._format_fstring_replacement_fields(node)
         string_leaf = fstring_tstring_to_string(node)
         node.replace(string_leaf)
         if "\\" in string_leaf.value and any(
@@ -594,6 +595,53 @@ class LineGenerator(Visitor[Line]):
             yield from self.visit_default(string_leaf)
             return
         yield from self.visit_STRING(string_leaf)
+
+    def _format_fstring_replacement_fields(self, node: Node) -> None:
+        # Walk every fstring_replacement_field in `node`, run format_str
+        # on each expression's source text with string_normalization
+        # disabled, and splice the formatted text back. The subsequent
+        # fstring_tstring_to_string collapse then picks up the formatted
+        # text via str(node).
+        from black import format_str
+
+        sub_mode = replace(self.mode, string_normalization=False)
+        pep_701_ok = Feature.PEP_701 in self.features
+        indent_depth = self.current_line.depth
+
+        for field in _iter_replacement_fields(node):
+            if field.parent is None:
+                continue
+            children = field.children
+            if len(children) < 3:
+                continue
+            if children[2].type == token.EQUAL:
+                continue
+            expr = children[1]
+            # A single Leaf is already in canonical form (no commas,
+            # operators, or trailing commas to normalize). Skipping
+            # also dodges a pre-existing bug where format_str with
+            # string_normalization=False mangles `'\''` into `'\' '`.
+            if isinstance(expr, Leaf):
+                continue
+            stripped = str(expr).strip()
+            if not stripped:
+                continue
+            try:
+                formatted = format_str(stripped, mode=sub_mode).rstrip("\n")
+            except Exception:
+                continue
+            if formatted == stripped:
+                continue
+            if "\n" in formatted:
+                # Newlines inside `{...}` are only legal under PEP 701.
+                # Without that target guarantee, skip rather than emit
+                # syntax the user's runtime can't parse.
+                if not pep_701_ok:
+                    continue
+                formatted = _reindent_fstring_replacement(formatted, indent_depth)
+            first_leaf = next(iter(expr.leaves()))
+            lead_ws = first_leaf.prefix
+            expr.replace(Leaf(token.NAME, formatted, prefix=lead_ws))
 
     def visit_tstring(self, node: Node) -> Iterator[Line]:
         # If the tstring was converted to a STANDALONE_COMMENT by
@@ -688,6 +736,36 @@ class LineGenerator(Visitor[Line]):
         self.visit_match_stmt = self.visit_match_case
         self.visit_case_block = self.visit_match_case
         self.visit_guard = partial(v, keywords=Ø, parens={"if"})
+
+
+def _iter_replacement_fields(node: LN) -> Iterator[Node]:
+    """Yield every fstring_replacement_field in pre-order under `node`.
+
+    Re-reads node.children at descent time, so splicing a yielded field's
+    expression with a synthetic Leaf during iteration is safe: the
+    iterator descends into the spliced-in subtree (a Leaf, no-op) rather
+    than the detached original.
+    """
+    if isinstance(node, Node):
+        if node.type == syms.fstring_replacement_field:
+            yield node
+        for child in list(node.children):
+            yield from _iter_replacement_fields(child)
+
+
+def _reindent_fstring_replacement(text: str, depth: int) -> str:
+    """Indent every line of `text` after the first by `depth` Black-indents.
+
+    format_str renders at depth 0; when an f-string lives inside a function
+    or any other nested scope, the splice has to be re-aligned so the
+    opening bracket sits on the original f-string's line and the inner
+    body / closing bracket land at the enclosing indent + one level.
+    """
+    if depth == 0 or "\n" not in text:
+        return text
+    indent = "    " * depth
+    head, _, tail = text.partition("\n")
+    return head + "\n" + "\n".join(indent + line for line in tail.split("\n"))
 
 
 # Remove when `simplify_power_operator_hugging` becomes stable.

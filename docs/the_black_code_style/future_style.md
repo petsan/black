@@ -31,6 +31,10 @@ Currently, the following features are included in the preview style:
 - `pyi_blank_line_before_decorated_class`: In `.pyi` stub files, enforce a blank line
   before a decorated class definition when it follows a function definition.
   ([see below](labels/pyi-blank-line-before-decorated-class))
+- `format_fstring_expressions`: Apply standard Black formatting (commas, operator
+  spacing, magic trailing comma) to list, set, dict, and tuple literals — and to
+  other expressions — written inside f-string replacement fields. Multi-line
+  expansion is only emitted when the target Python supports PEP 701 (3.12+).
 
 (labels/wrap-comprehension-in)=
 
